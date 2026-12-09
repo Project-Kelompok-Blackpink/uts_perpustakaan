@@ -187,18 +187,23 @@ case 'POST':
 
     break;
 
-    // ================= PUT =================
-    case 'PUT':
+// ================= PUT =================
+case 'PUT':
+
     $input = json_decode(file_get_contents("php://input"), true);
 
     // Validasi input
-    if (!$input || !isset($input['isbn']) || !isset($input['judul_buku']) ||
-        !isset($input['pengarang']) || !isset($input['tahun_terbit'])) {
+    if (
+        !$input ||
+        !isset($input['isbn']) ||
+        !isset($input['judul_buku']) ||
+        !isset($input['pengarang']) ||
+        !isset($input['tahun_terbit'])
+    ) {
         sendResponse(false, "Input tidak boleh kosong", null, 400);
         break;
     }
 
-    // Pertahanan pertama: cast integer
     $id = (int) ($_GET['id'] ?? 0);
 
     if ($id <= 0) {
@@ -206,12 +211,22 @@ case 'POST':
         break;
     }
 
-    $isbn = $input['isbn'];
-    $judul_buku = $input['judul_buku'];
-    $pengarang = $input['pengarang'];
-    $tahun_terbit = $input['tahun_terbit'];
+    $isbn = trim($input['isbn']);
+    $judul_buku = trim($input['judul_buku']);
+    $pengarang = trim($input['pengarang']);
+    $tahun_terbit = (int) $input['tahun_terbit'];
 
-    // Pertahanan kedua: prepared statement untuk mengecek ID
+    if (
+        $isbn == '' ||
+        $judul_buku == '' ||
+        $pengarang == '' ||
+        $tahun_terbit <= 0
+    ) {
+        sendResponse(false, "Data buku tidak valid", null, 400);
+        break;
+    }
+
+    // Cek apakah buku tersedia
     $stmt = mysqli_prepare(
         $koneksi,
         "SELECT id FROM buku WHERE id = ?"
@@ -221,20 +236,32 @@ case 'POST':
     mysqli_stmt_execute($stmt);
     $r = mysqli_stmt_get_result($stmt);
 
-    if (!$r) {
-        mysqli_stmt_close($stmt);
-        sendResponse(false, "Terjadi kesalahan pada server", null, 500);
+    if (!mysqli_fetch_assoc($r)) {
+        sendResponse(false, "Buku tidak ditemukan", null, 404);
         break;
     }
 
-    $data = mysqli_fetch_assoc($r);
+    // Cek ISBN duplikat, kecuali ID buku sendiri
+    $cek = mysqli_prepare(
+        $koneksi,
+        "SELECT id FROM buku WHERE isbn = ? AND id != ?"
+    );
 
-    if (!$data) {
-        sendResponse(false, "buku tidak ditemukan", null, 404);
+    if (!$cek) {
+        sendResponse(false, "Terjadi kesalahan server", null, 500);
         break;
     }
 
-    // Query untuk mengubah data buku
+    mysqli_stmt_bind_param($cek, "si", $isbn, $id);
+    mysqli_stmt_execute($cek);
+    $hasil = mysqli_stmt_get_result($cek);
+
+    if (mysqli_num_rows($hasil) > 0) {
+        sendResponse(false, "ISBN buku sudah digunakan", null, 409);
+        break;
+    }
+
+    // Update data buku
     $stmt = mysqli_prepare(
         $koneksi,
         "UPDATE buku
@@ -243,16 +270,29 @@ case 'POST':
     );
 
     if (!$stmt) {
-        sendResponse(false, "Terjadi kesalahan pada server", null, 500);
+        sendResponse(false, "Terjadi kesalahan server", null, 500);
         break;
     }
 
-    mysqli_stmt_bind_param($stmt, "ssssi", $isbn, $judul_buku, $pengarang, $tahun_terbit, $id);
+    mysqli_stmt_bind_param(
+        $stmt,
+        "sssii",
+        $isbn,
+        $judul_buku,
+        $pengarang,
+        $tahun_terbit,
+        $id
+    );
 
     if (mysqli_stmt_execute($stmt)) {
-        sendResponse(true, "Data buku berhasil diperbarui", ["id" => $id], 200);
+        sendResponse(
+            true,
+            "Data buku berhasil diperbarui",
+            ["id" => $id],
+            200
+        );
     } else {
-        sendResponse(false, "Terjadi kesalahan pada server", null, 500);
+        sendResponse(false, "Data buku gagal diperbarui", null, 500);
     }
 
     break;
